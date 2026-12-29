@@ -1,0 +1,57 @@
+From b60ab42c554852343841fae87f4a1791bb097ead Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 01:58:56 +0000
+Subject: [PATCH 2/3] pictures
+
+---
+ tweak/Sources/Redesigned/Navbar/TabBar.x | 20 +++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/tweak/Sources/Redesigned/Navbar/TabBar.x b/tweak/Sources/Redesigned/Navbar/TabBar.x
+index 28e4d81..b78758f 100644
+--- a/tweak/Sources/Redesigned/Navbar/TabBar.x
++++ b/tweak/Sources/Redesigned/Navbar/TabBar.x
+@@ -1766,7 +1766,11 @@ static void sgTimingStart(BOOL minimized) {
+     CFRelease(o);
+ }
+ 
+-static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect travelling) {
++// `kept` are the tabs that have a button after the change too, which takes over from the old one: no picture is taken of
++// those. A picture costs a round trip to the render server, and this runs in the frame of the scroll that asked.
++static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect travelling, NSArray<UIView *> *kept) {
++    NSMutableSet<NSString *> *keptKeys = [NSMutableSet set];
++    for (UIView *source in kept) [keptKeys addObject:tabKey(source)];
+     SGRBarState state = {
+         [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory],
+         [NSMutableDictionary dictionary],
+@@ -1787,7 +1791,7 @@ static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect t
+             [state.keys setObject:key forKey:v];
+         }
+         // The lit copy is left out, or its picture would show the tab lit outside the bubble.
+-        if (isLitCopy(v, host)) return;
++        if (isLitCopy(v, host) || (key && [keptKeys containsObject:key])) return;
+         UIView *picture = [v snapshotViewAfterScreenUpdates:NO];
+         if (picture) {
+             picture.frame = shown;
+@@ -2091,7 +2095,17 @@ static void setMinimized(BOOL minimized, BOOL animated) {
+         return;
+     }
+     if (animated) sgTimingStart(minimized);
+-    SGRBarState before = animated ? barState(host, reversed.rowGlyphs, travelling) : (SGRBarState){0};
++    // The whole row has every tab. Minimized, the trailing circle's stays, and the selected one on the leading circle.
++    NSMutableArray<UIView *> *kept = [NSMutableArray array];
++    if (!minimized) [kept addObjectsFromArray:tabItems(stockBar)];
++    else {
++        NSMutableArray<UIView *> *split = [NSMutableArray array];
++        for (UIView *source in sources) if (SGRTabIsApart(source)) [split addObject:source];
++        UIView *trailing = trailingTab(sources, split, nil), *selected = selectedSource(bar);
++        if (trailing) [kept addObject:trailing];
++        if (selected) [kept addObject:selected];
++    }
++    SGRBarState before = animated ? barState(host, reversed.rowGlyphs, travelling, kept) : (SGRBarState){0};
+     if (animated) sgMark(@"state");
+     // Place the new button relative to the circle's displayed pose, not its
+     // destination with the old translation spring still applied.
+-- 
+2.43.0
+

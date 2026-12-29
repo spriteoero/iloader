@@ -1,0 +1,80 @@
+From d9e86ac88acd315d80dc183985a7ae93b9c74fe5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 01:58:56 +0000
+Subject: [PATCH 1/3] timing
+
+---
+ tweak/Sources/Redesigned/Navbar/TabBar.x | 26 ++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/tweak/Sources/Redesigned/Navbar/TabBar.x b/tweak/Sources/Redesigned/Navbar/TabBar.x
+index 07d2482..28e4d81 100644
+--- a/tweak/Sources/Redesigned/Navbar/TabBar.x
++++ b/tweak/Sources/Redesigned/Navbar/TabBar.x
+@@ -1748,6 +1748,24 @@ static void applyMotionFrame(UIView *view, NSValue *frame) {
+     view.transform = pose.scale;
+ }
+ 
++static CFTimeInterval sgT0, sgTLast;
++static NSMutableString *sgTLine;
++static void sgMark(NSString *name) {
++    CFTimeInterval now = CACurrentMediaTime();
++    [sgTLine appendFormat:@" %@=%.2f", name, (now - sgTLast) * 1000];
++    sgTLast = now;
++}
++static void sgTimingStart(BOOL minimized) {
++    sgTLine = [NSMutableString stringWithFormat:@"[bartime] %@", minimized ? @"minimize" : @"expand"];
++    sgT0 = sgTLast = CACurrentMediaTime();
++    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, false, 2100000, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
++        sgMark(@"commit");
++        fprintf(stderr, "%s total=%.2f\n", sgTLine.UTF8String, (CACurrentMediaTime() - sgT0) * 1000);
++    });
++    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
++    CFRelease(o);
++}
++
+ static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect travelling) {
+     SGRBarState state = {
+         [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory],
+@@ -2072,7 +2090,9 @@ static void setMinimized(BOOL minimized, BOOL animated) {
+         } else SGRNowPlayingBarFollowTabBar();
+         return;
+     }
++    if (animated) sgTimingStart(minimized);
+     SGRBarState before = animated ? barState(host, reversed.rowGlyphs, travelling) : (SGRBarState){0};
++    if (animated) sgMark(@"state");
+     // Place the new button relative to the circle's displayed pose, not its
+     // destination with the old translation spring still applied.
+     if (reversed) stopPlatterSpring(reversed.circleBar, host);
+@@ -2097,13 +2117,16 @@ static void setMinimized(BOOL minimized, BOOL animated) {
+     // in the full row without drawing their glyphs or composing Spotify's row again.
+     [UIView performWithoutAnimation:^{
+         syncBar(stockBar, nil);
++        if (animated) sgMark(@"sync");
+         if (change != sg_barChange) return;
+         [host layoutIfNeeded];
++        if (animated) sgMark(@"layout");
+         if (!minimized) {
+             NSUInteger generation = sg_syncGeneration;
+             remeasureBar(bar, generation);
+             if (generation == sg_syncGeneration && sg_rowApartCount) remeasureBar(bar.partner, generation);
+             [host layoutIfNeeded];
++            if (animated) sgMark(@"remeasure");
+         }
+         if (!animated) SGRNowPlayingBarFollowTabBar();
+     }];
+@@ -2149,8 +2172,11 @@ static void setMinimized(BOOL minimized, BOOL animated) {
+         [host bringSubviewToFront:apartBar];
+     }];
+     SGRHandOver *travel = rowButton ? beginHandOver(host, bar, apartBar, rowButton, circleGlyph) : nil;
++    sgMark(@"handover");
+     moveFrom(host, before, ^{
++        sgMark(@"move");
+         SGRNowPlayingBarFollowTabBar();
++        sgMark(@"card");
+         travel.glyph.frame = glyphTo;
+     }, settle);
+     // Time the circle by the spring moveFrom has begun. A spring done at once has already settled.
+-- 
+2.43.0
+

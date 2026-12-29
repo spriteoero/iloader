@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -21,19 +21,19 @@ jobs:
           name: PlaylistMover
           path: playlist-mover/build/PlaylistMover.ipa
   test:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       - run: swiftc -swift-version 5 playlist-mover/Sources/Core.swift playlist-mover/Tests/main.swift -o t && ./t
   screen:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - run: playlist-mover/build.sh simulator
       - run: |
-          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print(next(d['udid'] for r in json.load(sys.stdin)['devices'].values() for d in r if d['name'].startswith('iPhone 16')))")
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print(next(d['udid'] for r in json.load(sys.stdin)['devices'].values() for d in r if d['name'].startswith('iPhone 17')))")
           xcrun simctl boot "$id" && xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" playlist-mover/build/simulator/PlaylistMover.app
           xcrun simctl launch "$id" io.github.playlistmover
