@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [before, after, checks]
+        kind: [after, checks, checks-before]
     steps:
       - uses: actions/checkout@v6
         with: { path: mine }
@@ -35,10 +35,10 @@ jobs:
       - name: Patch
         run: |
           cd r
-          if [ "${{ matrix.kind }}" = before ]; then git apply ../mine/retrine-bar/0001-*.patch; else git apply ../mine/retrine-bar/*.patch; fi
+          if [ "${{ matrix.kind }}" = checks-before ]; then git apply ../mine/retrine-bar/0001-*.patch; else git apply ../mine/retrine-bar/*.patch; fi
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version
       - name: Time and names
-        if: matrix.kind != 'checks'
+        if: matrix.kind == 'after'
         env: { THEOS: "${{ github.workspace }}/theos" }
         run: |
           cd r && sh harness/tabbar/build.sh 2>&1 | tail -30
@@ -50,6 +50,6 @@ jobs:
           go motion; go motion; go motion split
           for w in "" split split2 "split five long"; do go names $w strict; done
       - name: Retrine's own checks
-        if: matrix.kind == 'checks'
+        if: matrix.kind != 'after'
         env: { THEOS: "${{ github.workspace }}/theos" }
         run: cd r && sh harness/tabbar/bar-check.sh 2>&1 | tail -60
