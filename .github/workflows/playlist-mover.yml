@@ -40,6 +40,12 @@ jobs:
           sleep 12
           xcrun simctl io "$id" screenshot screen.png
           xcrun simctl spawn "$id" launchctl list | grep playlistmover
+          for words in "beat" "beat stay"; do
+            xcrun simctl launch --terminate-running-process "$id" io.github.playlistmover $words; sleep 6
+            xcrun simctl launch "$id" com.apple.Preferences; from=$(date +%s); sleep 45
+            f="$(xcrun simctl get_app_container "$id" io.github.playlistmover data)/Documents/beat.txt"
+            echo "=== $words: $(awk -v t=$((from + 10)) '$1 > t && $2 == 2' "$f" | wc -l) seconds ran behind another app, of 35"; tail -2 "$f"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

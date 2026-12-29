@@ -72,9 +72,12 @@ final class Model: ObservableObject {
     @Published var busy = false
     private var task: Task<Void, Never>?
     private let login = Login()
+    private let stay = Stay()
 
     init() {
         #if DEMO
+        let words = ProcessInfo.processInfo.arguments
+        if words.contains("beat") { if words.contains("stay") { stay.start() }; Demo.beat(stay) }
         lists = Demo.lists; progress = Demo.progress; chosen = ["1", "2", "3"]; token = Token(access: "", refresh: "", until: .distantFuture)
         #endif
     }
@@ -109,6 +112,7 @@ final class Model: ObservableObject {
         guard let token else { return }
         let todo = left
         work { [self] in
+            stay.start(); defer { stay.stop() }
             let s = Spotify(clientID: cleanID, token: token, net: Web())
             s.saveToken = { t in Task { @MainActor in self.token = t } }
             s.waiting = { n in Task { @MainActor in self.wait = n } }
@@ -217,7 +221,7 @@ struct Main: View {
         VStack(spacing: 8) {
             if m.busy {
                 HStack { ProgressView(); Text(m.wait > 0 ? "Spotify가 \(m.wait)초 기다리래요" : m.status).lineLimit(2).font(.footnote); Spacer(); Button("멈추기") { m.stop() } }
-                Text("앱을 켜 두세요. 멈춰도 이어서 할 수 있어요.").font(.caption).foregroundStyle(.secondary)
+                Text("다른 앱을 쓰거나 화면을 꺼도 계속해요. 앱을 위로 밀어 끄지만 마세요.").font(.caption).foregroundStyle(.secondary)
             } else {
                 Button { confirm = true } label: { Text(m.left.isEmpty ? "옮길 플리를 고르세요" : "\(m.left.count)개 Spotify로 옮기기").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large).disabled(m.left.isEmpty)
@@ -240,6 +244,15 @@ struct Main: View {
 
 #if DEMO
 @MainActor enum Demo {
+    /// Adds a line to a file every second, to see whether the app runs on behind another one.
+    static func beat(_ stay: Stay) {
+        let f = URL.documentsDirectory.appendingPathComponent("beat.txt"); var all = ""
+        Task { while true {
+            all += "\(Int(Date().timeIntervalSince1970)) \(UIApplication.shared.applicationState.rawValue) \(stay.playing)\n"
+            try? all.write(to: f, atomically: true, encoding: .utf8)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        } }
+    }
     static let songs = [Song(title: "밤편지", artist: "아이유", album: "", seconds: 253), Song(title: "없는 곡", artist: "아무개", album: "", seconds: 100)]
     static let lists: [SourcePlaylist] = {
         try? FileManager.default.createDirectory(at: Files.covers, withIntermediateDirectories: true)
