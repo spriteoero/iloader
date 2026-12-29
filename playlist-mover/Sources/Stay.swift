@@ -8,8 +8,10 @@ final class Stay {
     private var watch: [NSObjectProtocol] = []
     var playing: Bool { player?.isPlaying == true }
 
-    func start() {
-        guard player == nil else { return }
+    /// Whether the app will run on.
+    @discardableResult
+    func start() -> Bool {
+        guard player == nil else { return playing }
         player = try? AVAudioPlayer(data: Self.silence)
         player?.numberOfLoops = -1
         play()
@@ -24,6 +26,7 @@ final class Stay {
                 }
             }
         }
+        return playing
     }
     func stop() {
         guard player != nil else { return }

@@ -70,7 +70,7 @@ final class Model: ObservableObject {
     @Published var wait = 0
     @Published var error: String?
     @Published var notice: String?
-    @Published var tidying = false
+    @Published var stays = false   // runs on behind other apps
     @Published var busy = false
     private var task: Task<Void, Never>?
     private let login = Login()
@@ -91,7 +91,7 @@ final class Model: ObservableObject {
         busy = true; error = nil; notice = nil; UIApplication.shared.isIdleTimerDisabled = true
         task = Task {
             do { try await body() } catch is CancellationError {} catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {} catch { self.error = error.localizedDescription }
-            busy = false; tidying = false; status = ""; wait = 0; UIApplication.shared.isIdleTimerDisabled = false
+            busy = false; stays = false; status = ""; wait = 0; UIApplication.shared.isIdleTimerDisabled = false
         }
     }
     func stop() { task?.cancel() }
@@ -114,7 +114,7 @@ final class Model: ObservableObject {
         guard let token else { return }
         let todo = left
         work { [self] in
-            stay.start(); defer { stay.stop() }
+            stays = stay.start(); defer { stay.stop() }
             let s = client(token)
             let m = Mover(spotify: s, progress: progress, save: { p in
                 Files.write(p, Files.progress)
@@ -133,8 +133,8 @@ final class Model: ObservableObject {
     }
     func tidy() {
         guard let token else { return }
-        tidying = true
         work { [self] in
+            stays = stay.start(); defer { stay.stop() }
             let t = Tidy(spotify: client(token), progress: progress, save: { p in
                 Files.write(p, Files.progress)
                 Task { @MainActor in self.progress = p }
@@ -253,7 +253,7 @@ struct Main: View {
         VStack(spacing: 8) {
             if m.busy {
                 HStack { ProgressView(); Text(m.wait > 0 ? "Spotify가 \(m.wait)초 기다리래요" : m.status).lineLimit(2).font(.footnote); Spacer(); Button("멈추기") { m.stop() } }
-                Text(m.tidying ? "앱을 켜 두세요. 멈춰도 이어서 할 수 있어요." : "다른 앱을 쓰거나 화면을 꺼도 계속해요. 앱을 위로 밀어 끄지만 마세요.").font(.caption).foregroundStyle(.secondary)
+                Text(m.stays ? "다른 앱을 쓰거나 화면을 꺼도 계속해요. 앱을 위로 밀어 끄지만 마세요." : "앱을 켜 두세요. 멈춰도 이어서 할 수 있어요.").font(.caption).foregroundStyle(.secondary)
             } else {
                 Button { confirm = true } label: { Text(m.left.isEmpty ? "옮길 플리를 고르세요" : "\(m.left.count)개 Spotify로 옮기기").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large).disabled(m.left.isEmpty)
