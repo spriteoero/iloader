@@ -239,7 +239,7 @@ struct Main: View {
 }
 
 #if DEMO
-enum Demo {
+@MainActor enum Demo {
     static let songs = [Song(title: "밤편지", artist: "아이유", album: "", seconds: 253), Song(title: "없는 곡", artist: "아무개", album: "", seconds: 100)]
     static let lists: [SourcePlaylist] = {
         try? FileManager.default.createDirectory(at: Files.covers, withIntermediateDirectories: true)
