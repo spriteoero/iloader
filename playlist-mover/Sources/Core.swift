@@ -129,6 +129,10 @@ final class Spotify {
     var waiting: (Int) -> Void = { _ in }
     var sleep: (Double) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
 
+    /// Seconds from one request to the next. Spotify shuts a new app out for a day when it asks too fast.
+    var pace = 0.0
+    private var last = Date.distantPast
+
     init(clientID: String, token: Token, net: Transport) { self.clientID = clientID; self.token = token; self.net = net }
 
     static func form(_ values: [String: String]) -> String {
@@ -162,6 +166,9 @@ final class Spotify {
         while true {
             try Task.checkCancellation()
             if Date() > token.until { try await refresh() }
+            let early = pace - Date().timeIntervalSince(last)
+            if early > 0 { try await sleep(early) }
+            last = Date()
             var r = URLRequest(url: URL(string: "https://api.spotify.com/v1" + path + (query.isEmpty ? "" : "?" + Self.form(query)))!)
             r.httpMethod = method
             r.timeoutInterval = 30
@@ -225,6 +232,7 @@ struct Progress: Codable {
     }
     var songs: [String: String] = [:]   // song key -> uri, "" when Spotify has none
     var lists: [String: Entry] = [:]
+    var covered: [String]?              // Spotify playlists `Tidy` has given their cover; optional, as older files lack it
 }
 
 final class Mover {
@@ -292,5 +300,89 @@ final class Mover {
         }
         entry.done = true
         progress.lists[list.id] = entry; save(progress)
+    }
+}
+
+// MARK: - Playlists another service has moved already
+
+/// Gives playlists that are in Spotify already the cover of the Apple Music one of the same name, and takes
+/// TuneMyMusic's advertisement out of their descriptions. Needs no search, so it is a request or two a playlist.
+final class Tidy {
+    struct Result { var covers = 0, notes = 0, alone: [String] = [], problems: [String] = [] }
+    struct There { var id: String, name: String, note: String, count: Int }
+
+    let spotify: Spotify
+    var progress: Progress
+    var save: (Progress) -> Void
+    var cover: (SourcePlaylist) -> Data?
+    var say: (String) -> Void = { _ in }
+    /// Spotify refuses an empty description, so one that only looks empty is put in; the first it takes is kept.
+    private var blanks = [" ", "\u{200B}", "\u{2800}"]
+
+    init(spotify: Spotify, progress: Progress, save: @escaping (Progress) -> Void, cover: @escaping (SourcePlaylist) -> Data?) {
+        self.spotify = spotify; self.progress = progress; self.save = save; self.cover = cover
+    }
+
+    static func advert(_ note: String) -> Bool { note.lowercased().filter { !$0.isWhitespace }.contains("tunemymusic") }
+    static func key(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping.lowercased() }
+
+    /// Each Apple Music playlist with the Spotify one of its name; of several, the ones closest in length go together.
+    static func pairs(_ lists: [SourcePlaylist], _ there: [There]) -> [(SourcePlaylist, There)] {
+        var result: [(SourcePlaylist, There)] = []
+        let named = Dictionary(grouping: there) { key($0.name) }
+        for (name, mine) in Dictionary(grouping: lists, by: { key($0.name) }) where !name.isEmpty {
+            var all = mine.flatMap { l in (named[name] ?? []).map { (l, $0, abs(l.songs.count - $0.count)) } }.sorted { $0.2 < $1.2 }
+            while let best = all.first {
+                result.append((best.0, best.1))
+                all.removeAll { $0.0.id == best.0.id || $0.1.id == best.1.id }
+            }
+        }
+        return result.sorted { $0.0.name < $1.0.name }
+    }
+
+    func run(_ lists: [SourcePlaylist]) async throws -> Result {
+        say("Spotify 플리 확인하는 중")
+        let me = try await spotify.call("GET", "/me")["id"] as? String
+        var there: [There] = [], offset = 0
+        while true {
+            let page = try await spotify.call("GET", "/me/playlists", query: ["limit": "50", "offset": "\(offset)"])
+            let items = page["items"] as? [Any] ?? []
+            for case let p as [String: Any] in items {
+                guard let id = p["id"] as? String, let owner = (p["owner"] as? [String: Any])?["id"] as? String, owner == me else { continue }
+                let songs = (p["items"] ?? p["tracks"]) as? [String: Any]
+                there.append(There(id: id, name: p["name"] as? String ?? "", note: p["description"] as? String ?? "", count: songs?["total"] as? Int ?? 0))
+            }
+            offset += items.count
+            if items.isEmpty || page["next"] as? String == nil { break }
+        }
+
+        var result = Result()
+        let pairs = Self.pairs(lists, there), mine = Dictionary(uniqueKeysWithValues: pairs.map { ($0.1.id, $0.0) })
+        let paired = Set(pairs.map(\.0.id))
+        result.alone = lists.filter { !paired.contains($0.id) }.map(\.name)
+        var covered = Set(progress.covered ?? []).union(progress.lists.values.compactMap { $0.coverDone ? $0.target : nil })
+
+        for (n, p) in there.enumerated() {
+            say("\(p.name): 정리하는 중 \(n + 1)/\(there.count)")
+            do {
+                if Self.advert(p.note) { try await describe(p, mine[p.id]?.note ?? ""); result.notes += 1 }
+                if !covered.contains(p.id), let l = mine[p.id], let image = cover(l) {
+                    try await spotify.call("PUT", "/playlists/\(p.id)/images", jpeg: image)
+                    covered.insert(p.id); progress.covered = covered.sorted(); save(progress); result.covers += 1
+                }
+            } catch let e as Problem where !e.stopsEverything { result.problems.append("\(p.name): \(e.text)") }
+        }
+        return result
+    }
+
+    private func describe(_ p: There, _ original: String) async throws {
+        let note = original.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if !note.isEmpty, !Self.advert(note) {
+            try await spotify.call("PUT", "/playlists/\(p.id)", json: ["description": String(note.prefix(300))]); return
+        }
+        while true {
+            do { try await spotify.call("PUT", "/playlists/\(p.id)", json: ["description": blanks[0]]); return }
+            catch let e as Problem where e.status == 400 && blanks.count > 1 { blanks.removeFirst() }
+        }
     }
 }

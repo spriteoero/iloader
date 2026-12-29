@@ -69,6 +69,8 @@ final class Model: ObservableObject {
     @Published var status = ""
     @Published var wait = 0
     @Published var error: String?
+    @Published var notice: String?
+    @Published var tidying = false
     @Published var busy = false
     private var task: Task<Void, Never>?
     private let login = Login()
@@ -86,10 +88,10 @@ final class Model: ObservableObject {
     var left: [SourcePlaylist] { lists.filter { chosen.contains($0.id) && progress.lists[$0.id]?.done != true } }
 
     private func work(_ body: @escaping () async throws -> Void) {
-        busy = true; error = nil; UIApplication.shared.isIdleTimerDisabled = true
+        busy = true; error = nil; notice = nil; UIApplication.shared.isIdleTimerDisabled = true
         task = Task {
             do { try await body() } catch is CancellationError {} catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {} catch { self.error = error.localizedDescription }
-            busy = false; status = ""; wait = 0; UIApplication.shared.isIdleTimerDisabled = false
+            busy = false; tidying = false; status = ""; wait = 0; UIApplication.shared.isIdleTimerDisabled = false
         }
     }
     func stop() { task?.cancel() }
@@ -113,15 +115,36 @@ final class Model: ObservableObject {
         let todo = left
         work { [self] in
             stay.start(); defer { stay.stop() }
-            let s = Spotify(clientID: cleanID, token: token, net: Web())
-            s.saveToken = { t in Task { @MainActor in self.token = t } }
-            s.waiting = { n in Task { @MainActor in self.wait = n } }
+            let s = client(token)
             let m = Mover(spotify: s, progress: progress, save: { p in
                 Files.write(p, Files.progress)
                 Task { @MainActor in self.progress = p }
             }, cover: { $0.coverFile.flatMap { try? Data(contentsOf: Files.covers.appendingPathComponent($0)) } })
             m.say = { t in Task { @MainActor in self.status = t } }
             do { try await m.run(todo) } catch let p as Problem where p.status == 400 && p.stopsEverything { self.token = nil; throw p }
+        }
+    }
+    private func client(_ token: Token) -> Spotify {
+        let s = Spotify(clientID: cleanID, token: token, net: Web())
+        s.pace = 1
+        s.saveToken = { t in Task { @MainActor in self.token = t } }
+        s.waiting = { n in Task { @MainActor in self.wait = n } }
+        return s
+    }
+    func tidy() {
+        guard let token else { return }
+        tidying = true
+        work { [self] in
+            let t = Tidy(spotify: client(token), progress: progress, save: { p in
+                Files.write(p, Files.progress)
+                Task { @MainActor in self.progress = p }
+            }, cover: { $0.coverFile.flatMap { try? Data(contentsOf: Files.covers.appendingPathComponent($0)) } })
+            t.say = { x in Task { @MainActor in self.status = x } }
+            let r = try await t.run(lists)
+            var text = "커버 \(r.covers)개를 넣고 설명 \(r.notes)개를 지웠어요."
+            if !r.alone.isEmpty { text += "\n\nSpotify에서 같은 이름을 못 찾은 플리 \(r.alone.count)개: " + r.alone.joined(separator: ", ") }
+            if !r.problems.isEmpty { text += "\n\n안 된 것 \(r.problems.count)개:\n" + r.problems.joined(separator: "\n") }
+            notice = text
         }
     }
     func again(_ id: String) { progress.lists[id] = nil; Files.write(progress, Files.progress) }
@@ -141,6 +164,7 @@ struct Main: View {
     @StateObject var m = Model()
     @State private var help = false
     @State private var confirm = false
+    @State private var confirmTidy = false
     @Environment(\.openURL) private var open
 
     var folders: [(String, [SourcePlaylist])] {
@@ -152,8 +176,10 @@ struct Main: View {
         NavigationStack {
             List {
                 if let e = m.error { Section { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.red) } }
+                if let n = m.notice { Section { Text(n).textSelection(.enabled) } }
                 spotify
                 music
+                if m.token != nil && !m.lists.isEmpty { tidy }
                 if !m.lists.isEmpty { playlists }
                 if !missing.isEmpty { NavigationLink("Spotify에 없는 곡 \(missing.reduce(0) { $0 + $1.1.count })개") { missingList } }
                 if !folders.isEmpty { NavigationLink("폴더 정리표") { folderList } }
@@ -186,6 +212,12 @@ struct Main: View {
         } header: { Text("애플뮤직") } footer: {
             if !m.lists.isEmpty { Text("플리 \(m.lists.count)개, 커버 \(m.lists.filter { $0.coverFile != nil }.count)개를 이 아이폰에 저장했어요.") }
         }
+    }
+    var tidy: some View {
+        Section {
+            Button("커버 넣고 튠마이뮤직 설명 지우기") { confirmTidy = true }.disabled(m.busy)
+                .confirmationDialog("이름이 같은 Spotify 플리의 커버를 애플뮤직 커버로 바꿀까요?", isPresented: $confirmTidy, titleVisibility: .visible) { Button("바꾸기") { m.tidy() } }
+        } header: { Text("튠마이뮤직으로 이미 옮겼다면") } footer: { Text("곡은 건드리지 않아요. 설명은 튠마이뮤직이 적은 것만 지워요.") }
     }
     var playlists: some View {
         Section {
@@ -221,7 +253,7 @@ struct Main: View {
         VStack(spacing: 8) {
             if m.busy {
                 HStack { ProgressView(); Text(m.wait > 0 ? "Spotify가 \(m.wait)초 기다리래요" : m.status).lineLimit(2).font(.footnote); Spacer(); Button("멈추기") { m.stop() } }
-                Text("다른 앱을 쓰거나 화면을 꺼도 계속해요. 앱을 위로 밀어 끄지만 마세요.").font(.caption).foregroundStyle(.secondary)
+                Text(m.tidying ? "앱을 켜 두세요. 멈춰도 이어서 할 수 있어요." : "다른 앱을 쓰거나 화면을 꺼도 계속해요. 앱을 위로 밀어 끄지만 마세요.").font(.caption).foregroundStyle(.secondary)
             } else {
                 Button { confirm = true } label: { Text(m.left.isEmpty ? "옮길 플리를 고르세요" : "\(m.left.count)개 Spotify로 옮기기").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large).disabled(m.left.isEmpty)

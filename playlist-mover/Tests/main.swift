@@ -107,4 +107,48 @@ do {
     var text = ""; do { try await m.run(lists) } catch { text = error.localizedDescription }
     check(text.contains("120분") && net.log.count == 1, "long 429 stops: \(text)")
 }
+// Playlists TuneMyMusic moved: covers and descriptions, no searching, nothing of other people's, nothing twice.
+do {
+    let ad = "This playlist was created by https://www.tunemymusic.com that lets you transfer"
+    func p(_ id: String, _ name: String, _ note: String, _ n: Int, _ owner: String = "me") -> [String: Any] {
+        ["id": id, "name": name, "description": note, "owner": ["id": owner], "tracks": ["total": n]]
+    }
+    let net = Fake(); var notes: [String: String] = [:], images: [String] = []
+    net.handler = { r, _ in
+        let path = r.url!.path
+        if path == "/v1/me" { return (200, [:], ["id": "me"]) }
+        if path == "/v1/me/playlists" {
+            if r.url!.query!.contains("offset=0") { return (200, [:], ["next": "x", "items": [p("a", "운동 ", ad, 40), p("b", "운동", ad, 3), p("c", "드라이브", "내가 쓴 설명", 5), NSNull()]]) }
+            return (200, [:], ["next": NSNull(), "items": [p("d", "드라이브", ad, 5, "friend"), p("e", "혼자", ad, 1), p("f", "Done", "", 1)]])
+        }
+        let id = path.split(separator: "/")[2]
+        if path.hasSuffix("/images") { images.append(String(id)); return (202, [:], [:]) }
+        let note = (try! JSONSerialization.jsonObject(with: r.httpBody!) as! [String: String])["description"]!
+        if note == " " { return (400, [:], ["error": ["message": "empty"]]) }
+        notes[String(id)] = note; return (200, [:], [:])
+    }
+    func l(_ id: String, _ name: String, _ note: String, _ n: Int) -> SourcePlaylist {
+        SourcePlaylist(id: id, name: name, folder: [], note: note, songs: (0..<n).map { song("s\($0)", "b", 1) }, coverFile: "x")
+    }
+    let mine = [l("1", "운동", "원래\n설명", 3), l("2", "운동", "", 41), l("3", "드라이브", "", 5), l("4", "없는 플리", "", 5), l("5", "done", "", 1)]
+    var start = Progress(); start.lists["5"] = .init(target: "f", coverDone: true, done: true)
+    let old = try JSONDecoder().decode(Progress.self, from: Data(#"{"songs":{},"lists":{}}"#.utf8))
+    check(old.covered == nil, "progress saved by the first version still opens")
+    var saved = start
+    let t = Tidy(spotify: Spotify(clientID: "id", token: good, net: net), progress: start, save: { saved = $0 }, cover: { Data($0.id.utf8) })
+    let r = try await t.run(mine)
+    check(images.sorted() == ["a", "b", "c"] && r.covers == 3, "covers only for own playlists of the same name: \(images)")
+    check(net.log.first { $0.1.hasSuffix("/b/images") }?.2 == Data("1".utf8).base64EncodedData(), "same names go together by length")
+    check(notes == ["a": "\u{200B}", "b": "원래 설명", "e": "\u{200B}"] && r.notes == 3, "only the advertisement is replaced: \(notes)")
+    check(r.alone == ["없는 플리"] && r.problems.isEmpty && net.count("GET", "/search") == 0, "unmatched shown, no search")
+    let again = Tidy(spotify: Spotify(clientID: "id", token: good, net: net), progress: saved, save: { _ in }, cover: { _ in Data([1]) })
+    let second = try await again.run(mine); check(second.covers == 0, "a cover is not sent twice")
+}
+// Requests keep their distance.
+do {
+    let s = Spotify(clientID: "id", token: good, net: Fake()); var slept: [Double] = []
+    s.pace = 1; s.sleep = { slept.append($0) }
+    _ = try await s.call("GET", "/a"); _ = try await s.call("GET", "/b")
+    check(slept.count == 1 && slept[0] > 0.5 && slept[0] <= 1, "requests are paced: \(slept)")
+}
 print(failures == 0 ? "ALL OK" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)
