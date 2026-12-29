@@ -11,11 +11,11 @@ permissions:
 jobs:
   bar:
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        kind: [after, checks, checks-before]
+        run: [time-base, time-b, search-base, search-a, search-b, checks-b, fade-b]
     steps:
       - uses: actions/checkout@v6
         with: { path: mine }
@@ -32,24 +32,24 @@ jobs:
           path: theos
           submodules: recursive
           persist-credentials: false
-      - name: Patch
+      - name: Run
+        env: { THEOS: "${{ github.workspace }}/theos", RUN: "${{ matrix.run }}" }
         run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           cd r
-          if [ "${{ matrix.kind }}" = checks-before ]; then git apply ../mine/retrine-bar/0001-*.patch; else git apply ../mine/retrine-bar/*.patch; fi
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version
-      - name: Time and names
-        if: matrix.kind == 'after'
-        env: { THEOS: "${{ github.workspace }}/theos" }
-        run: |
-          cd r && sh harness/tabbar/build.sh 2>&1 | tail -30
+          case $RUN in *-a) git apply ../mine/retrine-bar/a.patch;; *-b) git apply ../mine/retrine-bar/b.patch;; esac
+          case $RUN in
+            checks-*) sh harness/tabbar/bar-check.sh 2>&1 | tail -25; exit;;
+            fade-*) sh harness/tabbar/fade-check.sh 2>&1 | tail -15; exit;;
+            time-*) python3 ../mine/retrine-bar/instrument.py tweak/Sources/Redesigned/Navbar/TabBar.x;;
+          esac
+          sh harness/tabbar/build.sh 2>&1 | tail -5
           T=$(xcrun simctl list devicetypes | sed -n 's/.*(\(com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro\))$/\1/p' | head -1)
-          R=$(xcrun simctl list runtimes available | sed -n 's/.* - \(com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*\)$/\1/p' | tail -1); echo "$R"
+          R=$(xcrun simctl list runtimes available | sed -n 's/.* - \(com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*\)$/\1/p' | tail -1)
           U=$(xcrun simctl create bar "$T" "$R"); xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b >/dev/null
           xcrun simctl install "$U" harness/tabbar/build/TabBarHarness.app
-          go() { echo "=== $*"; perl -e 'alarm 40; exec @ARGV' xcrun simctl launch --console-pty --terminate-running-process "$U" com.vojta.tabbarharness "$@" > log 2>&1 || true; grep -E '\[bartime\]|PASS|FAIL|CUT|OUT OF STEP|largest' log | cut -c1-260 | head -40; }
-          go motion; go motion; go motion split
-          for w in "" split split2 "split five long"; do go names $w strict; done
-      - name: Retrine's own checks
-        if: matrix.kind != 'after'
-        env: { THEOS: "${{ github.workspace }}/theos" }
-        run: cd r && sh harness/tabbar/bar-check.sh 2>&1 | tail -60
+          go() { echo "=== $*"; perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --console-pty --terminate-running-process "$U" com.vojta.tabbarharness "$@" > log 2>&1 || true; grep -E '\[bartime\]|PASS all|FAIL' log | cut -c1-230 | tail -40; }
+          case $RUN in
+            time-*) go motion; go motion; go motion; go motion split; for w in "" split split2 "split five long"; do go names $w strict; done;;
+            search-*) for i in 1 2 3 4 5 6; do go search labels; done;;
+          esac

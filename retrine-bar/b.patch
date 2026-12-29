@@ -1,18 +1,27 @@
-From 3a620110d4543d76e6043aca4334973d05faee5c Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Tue, 29 Dec 2026 02:15:38 +0000
-Subject: [PATCH 2/2] Draw the leaving tabs without a snapshot
-
----
- tweak/Sources/Redesigned/Navbar/TabBar.x | 42 +++++++++++++++++++++---
- 1 file changed, 37 insertions(+), 5 deletions(-)
-
 diff --git a/tweak/Sources/Redesigned/Navbar/TabBar.x b/tweak/Sources/Redesigned/Navbar/TabBar.x
-index 28e4d81..0af58fe 100644
+index 07d2482..73e8520 100644
 --- a/tweak/Sources/Redesigned/Navbar/TabBar.x
 +++ b/tweak/Sources/Redesigned/Navbar/TabBar.x
-@@ -1766,6 +1766,42 @@ static void sgTimingStart(BOOL minimized) {
-     CFRelease(o);
+@@ -1151,6 +1151,17 @@ static void remeasureBar(SGRSystemTabBar *bar, NSUInteger generation) {
+     if (generation == sg_syncGeneration) bar.selectedItem = selected;
+ }
+ 
++// Has UIKit size the names of `bar`'s tabs again, by the platter as it is now. Handing the bar its items again
++// (remeasureBar) does too, but makes every button anew, which the frame of the scroll that expands the bar pays for.
++static void remeasureNames(SGRSystemTabBar *bar) {
++    for (UITabBarItem *item in bar.items) {
++        NSString *title = item.title;
++        if (!title.length) continue;
++        item.title = nil;
++        item.title = title;
++    }
++}
++
+ // One bar's share of the tabs: its items, their glyphs and titles. YES while a glyph is still missing.
+ // The bar takes its items again when one that had no glyph gets it. In a regular width UIKit sets a title beside its
+ // glyph and gives the tab the width the two need as the bar takes the item, never again when the glyph comes later:
+@@ -1748,6 +1759,42 @@ static void applyMotionFrame(UIView *view, NSValue *frame) {
+     view.transform = pose.scale;
  }
  
 +// What `button` draws, its glyph and its name, in views of their own that fade out in its place. Not a snapshot of
@@ -54,7 +63,7 @@ index 28e4d81..0af58fe 100644
  static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect travelling) {
      SGRBarState state = {
          [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory],
-@@ -1788,11 +1824,7 @@ static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect t
+@@ -1770,11 +1817,7 @@ static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect t
          }
          // The lit copy is left out, or its picture would show the tab lit outside the bubble.
          if (isLitCopy(v, host)) return;
@@ -67,6 +76,14 @@ index 28e4d81..0af58fe 100644
      });
      return state;
  }
--- 
-2.43.0
-
+@@ -2101,8 +2144,8 @@ static void setMinimized(BOOL minimized, BOOL animated) {
+         [host layoutIfNeeded];
+         if (!minimized) {
+             NSUInteger generation = sg_syncGeneration;
+-            remeasureBar(bar, generation);
+-            if (generation == sg_syncGeneration && sg_rowApartCount) remeasureBar(bar.partner, generation);
++            remeasureNames(bar);
++            if (generation == sg_syncGeneration && sg_rowApartCount) remeasureNames(bar.partner);
+             [host layoutIfNeeded];
+         }
+         if (!animated) SGRNowPlayingBarFollowTabBar();
