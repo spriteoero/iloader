@@ -20,10 +20,10 @@ r('    SGRBarState before = animated ?','    if (animated) sgStart(minimized ? @
 r('''        syncBar(stockBar, nil);
         if (change != sg_barChange) return;
         [host layoutIfNeeded];
-        if (!minimized) {''','''        sgMark(@"state"); syncBar(stockBar, nil); sgMark(@"sync");
+        if (!minimized''','''        sgMark(@"state"); syncBar(stockBar, nil); sgMark(@"sync");
         if (change != sg_barChange) return;
         [host layoutIfNeeded]; sgMark(@"layout");
-        if (!minimized) {''')
+        if (!minimized''')
 r('''            [host layoutIfNeeded];
         }
         if (!animated) SGRNow''','''            [host layoutIfNeeded]; sgMark(@"remeasure");

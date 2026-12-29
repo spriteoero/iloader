@@ -1,26 +1,8 @@
 diff --git a/tweak/Sources/Redesigned/Navbar/TabBar.x b/tweak/Sources/Redesigned/Navbar/TabBar.x
-index 07d2482..73e8520 100644
+index 07d2482..4e52b8c 100644
 --- a/tweak/Sources/Redesigned/Navbar/TabBar.x
 +++ b/tweak/Sources/Redesigned/Navbar/TabBar.x
-@@ -1151,6 +1151,17 @@ static void remeasureBar(SGRSystemTabBar *bar, NSUInteger generation) {
-     if (generation == sg_syncGeneration) bar.selectedItem = selected;
- }
- 
-+// Has UIKit size the names of `bar`'s tabs again, by the platter as it is now. Handing the bar its items again
-+// (remeasureBar) does too, but makes every button anew, which the frame of the scroll that expands the bar pays for.
-+static void remeasureNames(SGRSystemTabBar *bar) {
-+    for (UITabBarItem *item in bar.items) {
-+        NSString *title = item.title;
-+        if (!title.length) continue;
-+        item.title = nil;
-+        item.title = title;
-+    }
-+}
-+
- // One bar's share of the tabs: its items, their glyphs and titles. YES while a glyph is still missing.
- // The bar takes its items again when one that had no glyph gets it. In a regular width UIKit sets a title beside its
- // glyph and gives the tab the width the two need as the bar takes the item, never again when the glyph comes later:
-@@ -1748,6 +1759,42 @@ static void applyMotionFrame(UIView *view, NSValue *frame) {
+@@ -1748,6 +1748,42 @@ static void applyMotionFrame(UIView *view, NSValue *frame) {
      view.transform = pose.scale;
  }
  
@@ -63,7 +45,7 @@ index 07d2482..73e8520 100644
  static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect travelling) {
      SGRBarState state = {
          [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory],
-@@ -1770,11 +1817,7 @@ static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect t
+@@ -1770,11 +1806,7 @@ static SGRBarState barState(UIView *host, NSArray<UIView *> *rowGlyphs, CGRect t
          }
          // The lit copy is left out, or its picture would show the tab lit outside the bubble.
          if (isLitCopy(v, host)) return;
@@ -76,14 +58,19 @@ index 07d2482..73e8520 100644
      });
      return state;
  }
-@@ -2101,8 +2144,8 @@ static void setMinimized(BOOL minimized, BOOL animated) {
+@@ -2094,12 +2126,13 @@ static void setMinimized(BOOL minimized, BOOL animated) {
+     // The items are made where the bars are going, before anything moves. UIKit sizes a tab's name by the platter
+     // its item is made in and never again, and the first pass made the expanding row's items while the bar still
+     // held the circle's one item, its platter a circle: "Your Library" stayed cut. Remeasure those same items
+-    // in the full row without drawing their glyphs or composing Spotify's row again.
++    // in the full row without drawing their glyphs or composing Spotify's row again. With the names hidden there is
++    // none to measure, and the buttons made in the first pass stay: this runs in a frame of the scroll.
+     [UIView performWithoutAnimation:^{
+         syncBar(stockBar, nil);
+         if (change != sg_barChange) return;
          [host layoutIfNeeded];
-         if (!minimized) {
+-        if (!minimized) {
++        if (!minimized && !SGHidden(SGRKeyNavbarHideLabels)) {
              NSUInteger generation = sg_syncGeneration;
--            remeasureBar(bar, generation);
--            if (generation == sg_syncGeneration && sg_rowApartCount) remeasureBar(bar.partner, generation);
-+            remeasureNames(bar);
-+            if (generation == sg_syncGeneration && sg_rowApartCount) remeasureNames(bar.partner);
-             [host layoutIfNeeded];
-         }
-         if (!animated) SGRNowPlayingBarFollowTabBar();
+             remeasureBar(bar, generation);
+             if (generation == sg_syncGeneration && sg_rowApartCount) remeasureBar(bar.partner, generation);
